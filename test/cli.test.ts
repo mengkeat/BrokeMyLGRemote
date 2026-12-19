@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
 const cli = join(import.meta.dir, "../discover/cli.ts");
 
@@ -26,7 +28,8 @@ test.each(helpArgs)(
     expect(output).toContain("--connect|-c");
     expect(output).toContain("power off --ip <tv-ip>");
     expect(output).toContain("power on --mac <tv-mac>");
-    expect(output).toContain("IPv4");
+    expect(output).toContain("IPv4 address or bare hostname");
+    expect(output).toContain("power off: IPv4 address only");
   },
 );
 
@@ -57,7 +60,10 @@ const invalidArgs = [
   ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF", "--mac", "001122334455"],
   ["--ip"],
   ["--ip", "--connect"],
-  ["--ip", "tv.local"],
+  ...["999.1.1.1", "::1", "[::1]", "-tv.local", "tv..local", "tv-.local", "tv_local",
+    "tv.local:3001", "wss://tv.local", "tv.local/path", "tv.local?x=1", "tv.local#x",
+    "user@tv.local", "tv.local\\path", "tv.local\n", "tv local", "%74v.local",
+  ].map(host => ["--ip", host]),
   ["--mac", "AA:BB:CC:DD:EE:FF"],
   ["--unknown"],
   ["on"],
@@ -69,4 +75,39 @@ test.each(invalidArgs)("CLI rejects invalid arguments: %j", (...args) => {
   expect(exitCode).not.toBe(0);
   expect(output).toContain("Error:");
   expect(output).toContain("Usage:");
+});
+
+test("CLI direct connect accepts bare hostnames without network or saved config access", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lg-cli-"));
+  const preload = join(dir, "preload.ts");
+  try {
+    await writeFile(preload, `
+      import { mock } from "bun:test";
+      mock.module(${JSON.stringify(join(import.meta.dir, "../src/tv-connection.ts"))}, () => ({
+        TVConnection: class {
+          async connect(host) { console.log("MOCK CONNECT " + host); }
+          disconnect() { console.log("MOCK DISCONNECT"); }
+        },
+      }));
+      mock.module(${JSON.stringify(join(import.meta.dir, "../discover/discover.ts"))}, () => ({
+        discoverTVs() { throw new Error("Unexpected discovery"); },
+      }));
+      mock.module(${JSON.stringify(join(import.meta.dir, "../discover/wake-on-lan.ts"))}, () => ({
+        wakeOnLan() { throw new Error("Unexpected wake packet"); },
+      }));
+    `);
+    for (const args of [["--ip", "tv.local"], ["--connect", "--ip", "localhost"]]) {
+      const result = Bun.spawnSync([process.execPath, "run", "--preload", preload, cli, ...args], {
+        stdout: "pipe", stderr: "pipe", timeout: 2000,
+      });
+      expect(result.signalCode).toBeFalsy();
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr.toString()).toBe("");
+      expect(result.stdout.toString()).toBe(
+        `Connecting to ${args.at(-1)}...\nMOCK CONNECT ${args.at(-1)}\nConnected successfully.\nMOCK DISCONNECT\n`,
+      );
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

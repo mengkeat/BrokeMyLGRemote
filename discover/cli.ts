@@ -9,7 +9,8 @@ function usage() {
   console.log("       bun run discover/cli.ts power off --ip <tv-ip>");
   console.log("       bun run discover/cli.ts power on --mac <tv-mac>");
   console.log("  --connect, -c   Connect after discovery");
-  console.log("  --ip <tv-ip>    Specific TV IPv4 address (no hostnames or IPv6)");
+  console.log("  --ip <tv-ip>    Direct connect: IPv4 address or bare hostname (no IPv6)");
+  console.log("                  power off: IPv4 address only");
   console.log("  --mac <tv-mac>  Active TV interface MAC (colon, hyphen, or 12 hex digits)");
   console.log("  --help, -h     Show help");
 }
@@ -41,7 +42,14 @@ for (let i = 0; i < args.length; i++) {
     connectAfterScan = true;
   } else if (arg === "--ip" && power !== "on" && ipArg === undefined) {
     ipArg = args[++i];
-    if (!ipArg || isIP(ipArg) !== 4) invalid("--ip requires one valid IPv4 address.");
+    if (power === "off") {
+      if (!ipArg || isIP(ipArg) !== 4) invalid("--ip requires one valid IPv4 address.");
+    } else if (!ipArg || (isIP(ipArg) !== 4 && !(
+      ipArg.length <= 253 && !/\s/.test(ipArg) && !/^[\d.]+$/.test(ipArg)
+      && ipArg.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+    ))) {
+      invalid("--ip requires one valid IPv4 address or bare hostname (no IPv6).");
+    }
   } else if (arg === "--mac" && power === "on" && macArg === undefined) {
     macArg = args[++i];
     if (!macArg || macArg.startsWith("-")) invalid("--mac requires a TV MAC address.");
