@@ -48,7 +48,7 @@ It is intentionally small, self-hosted, and designed to work entirely on your lo
 - **Multiple saved TVs:** pair several TVs and reconnect to each one independently.
 - **Pairing recovery:** reuse saved client keys and recover once from a stale key when necessary.
 - **Live status:** view connection state, TV IP, current foreground app, volume, and mute status.
-- **CLI support:** discover TVs or connect to a specific TV from the terminal.
+- **CLI support:** discover, connect, request power-off, or send Wake-on-LAN from the terminal.
 
 ## 🖥️ Compatibility
 
@@ -158,6 +158,29 @@ Connect directly to a known TV IP address:
 ```bash
 bun run discover/cli.ts --ip 192.168.1.100
 ```
+
+Request power-off for one TV (IPv4 only; hostnames and IPv6 are not supported):
+
+```bash
+bun run discover/cli.ts power off --ip 192.168.1.100
+```
+
+This uses the normal connection and pairing flow: a saved key or an approval prompt on the TV. If your TV requires PIN pairing, pair in the browser first. The command waits for the TV's reply and reports that the request was accepted, not that the TV is physically off.
+
+Send a Wake-on-LAN packet to turn on a TV:
+
+```bash
+bun run discover/cli.ts power on --mac AA:BB:CC:DD:EE:FF
+```
+
+Power-on does not scan, connect, or use pairing configuration. It reports that a packet was sent, not that the TV is on. No server or daemon is required for either power command.
+
+Wake-on-LAN prerequisites:
+
+- Keep the TV connected to power and enable network standby (**Mobile TV On**, **Turn on via Wi-Fi**, or a similar setting; names vary).
+- Run the command on the same local IPv4 broadcast network as the TV.
+- Use the MAC address of the TV's active Ethernet or Wi-Fi interface. Colon-separated, hyphen-separated, and 12 hexadecimal digit formats are accepted.
+- Support varies by TV model, firmware, and network interface. A packet cannot wake a TV that does not support network wake or has disabled its network interface in standby.
 
 Show all CLI options:
 

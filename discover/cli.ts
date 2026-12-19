@@ -1,17 +1,65 @@
+import { isIP } from "node:net";
 import { discoverTVs } from "./discover";
+import { wakeOnLan } from "./wake-on-lan";
 import { TVConnection } from "../src/tv-connection";
 
 const args = process.argv.slice(2);
-const connectAfterScan = args.includes("--connect") || args.includes("-c");
-const help = args.includes("--help") || args.includes("-h");
-
-const ipArgIndex = args.findIndex((arg) => arg === "--ip");
-const ipArg = ipArgIndex >= 0 ? args[ipArgIndex + 1] : undefined;
-
-if (help) {
+function usage() {
   console.log("Usage: bun run discover/cli.ts [--connect|-c] [--ip <tv-ip>]");
+  console.log("       bun run discover/cli.ts power off --ip <tv-ip>");
+  console.log("       bun run discover/cli.ts power on --mac <tv-mac>");
   console.log("  --connect, -c   Connect after discovery");
-  console.log("  --ip <tv-ip>    Specific TV IP to connect to");
+  console.log("  --ip <tv-ip>    Specific TV IPv4 address (no hostnames or IPv6)");
+  console.log("  --mac <tv-mac>  Active TV interface MAC (colon, hyphen, or 12 hex digits)");
+  console.log("  --help, -h     Show help");
+}
+
+function invalid(message: string): never {
+  console.error(`Error: ${message}`);
+  usage();
+  process.exit(1);
+}
+
+if (args.includes("--help") || args.includes("-h")) {
+  usage();
+  process.exit(0);
+}
+
+let power: string | undefined;
+if (args[0] === "power") {
+  args.shift();
+  power = args.shift();
+  if (power !== "on" && power !== "off") invalid("Expected power on or power off.");
+}
+
+let connectAfterScan = false;
+let ipArg: string | undefined;
+let macArg: string | undefined;
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if ((arg === "--connect" || arg === "-c") && !power && !connectAfterScan) {
+    connectAfterScan = true;
+  } else if (arg === "--ip" && power !== "on" && ipArg === undefined) {
+    ipArg = args[++i];
+    if (!ipArg || isIP(ipArg) !== 4) invalid("--ip requires one valid IPv4 address.");
+  } else if (arg === "--mac" && power === "on" && macArg === undefined) {
+    macArg = args[++i];
+    if (!macArg || macArg.startsWith("-")) invalid("--mac requires a TV MAC address.");
+  } else {
+    invalid(`Unexpected or repeated argument: ${arg}`);
+  }
+}
+if (power === "off" && !ipArg) invalid("power off requires --ip <tv-ip>.");
+if (power === "on" && !macArg) invalid("power on requires --mac <tv-mac>.");
+
+if (power === "on" && macArg) {
+  try {
+    await wakeOnLan(macArg);
+    console.log("Wake-on-LAN packet sent; TV power state is not confirmed.");
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    invalid(`Wake-on-LAN failed: ${message}`);
+  }
   process.exit(0);
 }
 
@@ -21,10 +69,15 @@ if (ipArg) {
 
   try {
     await connection.connect(ipArg);
-    console.log("Connected successfully.");
+    if (power === "off") {
+      await connection.turnOff();
+      console.log("Power-off request accepted; TV power state is not confirmed.");
+    } else {
+      console.log("Connected successfully.");
+    }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    console.error(`Connection failed: ${message}`);
+    console.error(`${power === "off" ? "Power-off" : "Connection"} failed: ${message}`);
     process.exitCode = 1;
   } finally {
     connection.disconnect();
