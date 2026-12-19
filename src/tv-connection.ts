@@ -611,6 +611,19 @@ export class TVConnection {
     this.pointerWs.send(`type:button\nname:${key}\n\n`);
   }
 
+  /** Request power off; the reply does not verify the TV's physical state. */
+  async turnOff(): Promise<void> {
+    if (this.status !== "ready") throw new Error("Not connected");
+    const resp = await this.sendMain({
+      type: "request",
+      uri: "ssap://system/turnOff",
+    });
+    if (resp.type === "error" || resp.returnValue === false || resp.payload?.returnValue === false) {
+      const reason = resp.error || resp.errorText || resp.payload?.errorText || resp.payload?.error;
+      throw new Error(typeof reason === "string" ? reason : "Power-off request rejected by TV");
+    }
+  }
+
   async sendInput(text: string) {
     if (this.status !== "ready") throw new Error("Not connected");
     // insertText is the endpoint this firmware exposes (sendText answers

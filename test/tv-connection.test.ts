@@ -223,3 +223,67 @@ test("listSavedTvs returns names/ips but never a client key", async () => {
   expect(serialized).not.toContain("super-secret-key-B");
   expect(serialized).not.toContain("clientKey");
 });
+
+test("turnOff rejects when not connected", async () => {
+  const { tv, fake } = setup();
+  await expect(tv.turnOff()).rejects.toThrow("Not connected");
+  expect(fake.sockets).toHaveLength(0);
+});
+
+async function setupReadyTv() {
+  const { tv, fake } = setup();
+  const connecting = tv.connect("192.0.2.80");
+  const main = await waitFor(() => fake.sockets[0]);
+  main.open();
+  main.receive(registeredResponse(main.lastSent().id as string, "power-test-key"));
+  await connecting;
+  main.onSend = () => {};
+  return { tv, fake, main };
+}
+
+test("turnOff uses the main socket and waits for the TV reply without a pointer socket", async () => {
+  const { tv, fake, main } = await setupReadyTv();
+  fake.forUrl("/pointer")!.closeRemote();
+  try {
+    let replied = false;
+    const turningOff = tv.turnOff().then(() => { replied = true; });
+    const request = main.lastSent();
+    expect(request).toEqual({ id: expect.any(String), type: "request", uri: "ssap://system/turnOff" });
+    await Promise.resolve();
+    expect(replied).toBe(false);
+
+    main.receive({ id: request.id, type: "response", payload: { returnValue: true } });
+    await turningOff;
+    expect(replied).toBe(true);
+  } finally {
+    tv.disconnect();
+  }
+});
+
+test.each([
+  [{ type: "error", error: "Power denied" }, "Power denied"],
+  [{ type: "response", returnValue: false, errorText: "Power denied" }, "Power denied"],
+  [{ type: "response", payload: { returnValue: false, errorText: "Power denied" } }, "Power denied"],
+  [{ type: "response", payload: { returnValue: false, error: "Power denied" } }, "Power denied"],
+  [{ type: "response", payload: { returnValue: false } }, "Power-off request rejected by TV"],
+] as const)("turnOff rejects an explicit TV error: %j", async (response, message) => {
+  const { tv, main } = await setupReadyTv();
+  try {
+    const turningOff = tv.turnOff();
+    main.receive({ id: main.lastSent().id, ...response });
+    await expect(turningOff).rejects.toThrow(message);
+  } finally {
+    tv.disconnect();
+  }
+});
+
+test("turnOff does not treat socket close without a reply as success", async () => {
+  const { tv, main } = await setupReadyTv();
+  try {
+    const turningOff = tv.turnOff();
+    main.closeRemote();
+    await expect(turningOff).rejects.toThrow(/timed out/);
+  } finally {
+    tv.disconnect();
+  }
+}, 15000);
