@@ -27,9 +27,10 @@ test.each(helpArgs)(
     expect(exitCode).toBe(0);
     expect(output).toContain("--connect|-c");
     expect(output).toContain("power off --ip <tv-ip>");
-    expect(output).toContain("power on --mac <tv-mac>");
+    expect(output).toContain("power on --ip <tv-ip>");
     expect(output).toContain("IPv4 address or bare hostname");
-    expect(output).toContain("power off: IPv4 address only");
+    expect(output).toContain("power on/off: IPv4 address only");
+    expect(output).not.toContain("--mac");
   },
 );
 
@@ -48,16 +49,13 @@ const invalidArgs = [
   ["power", "off", "--ip", "192.0.2.1", "--ip", "192.0.2.2"],
   ["power", "off", "--ip", "192.0.2.1", "192.0.2.2"],
   ["power", "on"],
-  ["power", "on", "--mac"],
-  ["power", "on", "--mac", "--ip"],
-  ["power", "on", "--mac", "not-a-mac"],
-  ["power", "on", "--mac", "AA:BB:CC:DD:EE"],
-  ["power", "on", "--mac", "AA:BB:CC:DD:EE:GG"],
-  ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF\n"],
-  ["power", "on", "--ip", "192.0.2.1"],
-  ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF", "-c"],
-  ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF", "--ip", "192.0.2.1"],
-  ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF", "--mac", "001122334455"],
+  ["power", "on", "--ip"],
+  ["power", "on", "--ip", "tv.local"],
+  ["power", "on", "--ip", "::1"],
+  ["power", "on", "--ip", "999.1.1.1"],
+  ["power", "on", "--ip", "192.0.2.1", "--ip", "192.0.2.2"],
+  ["power", "on", "--ip", "192.0.2.1", "--connect"],
+  ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF"],
   ["--ip"],
   ["--ip", "--connect"],
   ...["999.1.1.1", "::1", "[::1]", "-tv.local", "tv..local", "tv-.local", "tv_local",
@@ -93,6 +91,7 @@ test("CLI direct connect accepts bare hostnames without network or saved config 
         discoverTVs() { throw new Error("Unexpected discovery"); },
       }));
       mock.module(${JSON.stringify(join(import.meta.dir, "../discover/wake-on-lan.ts"))}, () => ({
+        resolveMacFromIp() { throw new Error("Unexpected wake packet"); },
         wakeOnLan() { throw new Error("Unexpected wake packet"); },
       }));
     `);
@@ -107,6 +106,45 @@ test("CLI direct connect accepts bare hostnames without network or saved config 
         `Connecting to ${args.at(-1)}...\nMOCK CONNECT ${args.at(-1)}\nConnected successfully.\nMOCK DISCONNECT\n`,
       );
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI power on resolves MAC from IP and sends Wake-on-LAN", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lg-cli-"));
+  const preload = join(dir, "preload.ts");
+  try {
+    await writeFile(preload, `
+      import { mock } from "bun:test";
+      mock.module(${JSON.stringify(join(import.meta.dir, "../src/tv-connection.ts"))}, () => ({
+        TVConnection: class {
+          connect() { throw new Error("Unexpected connection"); }
+          disconnect() { throw new Error("Unexpected disconnect"); }
+        },
+      }));
+      mock.module(${JSON.stringify(join(import.meta.dir, "../discover/discover.ts"))}, () => ({
+        discoverTVs() { throw new Error("Unexpected discovery"); },
+      }));
+      mock.module(${JSON.stringify(join(import.meta.dir, "../discover/wake-on-lan.ts"))}, () => ({
+        resolveMacFromIp(ip) {
+          console.log("MOCK RESOLVE " + ip);
+          return "aa:bb:cc:dd:ee:ff";
+        },
+        wakeOnLan(mac) { console.log("MOCK WAKE " + mac); },
+      }));
+    `);
+    const result = Bun.spawnSync(
+      [process.execPath, "run", "--preload", preload, cli, "power", "on", "--ip", "192.0.2.1"],
+      { stdout: "pipe", stderr: "pipe", timeout: 2000 },
+    );
+    expect(result.signalCode).toBeFalsy();
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr.toString()).toBe("");
+    expect(result.stdout.toString()).toBe(
+      "MOCK RESOLVE 192.0.2.1\nMOCK WAKE aa:bb:cc:dd:ee:ff\n" +
+      "Wake-on-LAN packet sent; TV power state is not confirmed.\n",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
