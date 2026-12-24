@@ -1,11 +1,14 @@
 import { createSocket } from "node:dgram";
+import { networkInterfaces } from "node:os";
 import type { DiscoveredTV } from "../src/types";
 
 const SSDP_ADDR = "239.255.255.250";
+const SSDP_BROADCAST_ADDR = "255.255.255.255";
 const SSDP_PORT = 1900;
+const PROBE_INTERVAL_MS = 2000;
 
 const SEARCH_TARGETS = [
-  "urn:lge-com:service:webOSSecondScreen:1",
+  "urn:lge-com:service:webos-second-screen:1",
   "urn:dial-multiscreen-org:service:dial:1",
   "ssdp:all",
 ];
@@ -74,12 +77,45 @@ async function fetchDeviceName(locationUrl: string): Promise<string | null> {
   return null;
 }
 
+function ipToInt(ip: string): number | null {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) {
+    return null;
+  }
+  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+}
+
+function intToIp(n: number): string {
+  return [24, 16, 8, 0].map((shift) => (n >>> shift) & 255).join(".");
+}
+
+/** Directed subnet broadcast addresses for every non-internal IPv4 interface. */
+function getBroadcastAddresses(): string[] {
+  const result = new Set<string>();
+  for (const ifaces of Object.values(networkInterfaces())) {
+    for (const iface of ifaces ?? []) {
+      if (iface.family !== "IPv4" || iface.internal) continue;
+      const addr = ipToInt(iface.address);
+      const mask = ipToInt(iface.netmask);
+      if (addr === null || mask === null || addr === 0) continue;
+      if (mask === 0xffffffff) continue;
+      const bcast = (addr | (~mask >>> 0)) >>> 0;
+      if (bcast === 0) continue;
+      result.add(intToIp(bcast));
+    }
+  }
+  return [...result];
+}
+
 export async function discoverTVs(timeoutMs = 8000): Promise<DiscoveredTV[]> {
   const found = new Map<string, DiscoveredTV>();
   const pendingNames: Promise<void>[] = [];
+  const destinations = [...new Set([SSDP_ADDR, ...getBroadcastAddresses(), SSDP_BROADCAST_ADDR])];
 
   return new Promise((resolve) => {
     const socket = createSocket({ type: "udp4", reuseAddr: true });
+    let closed = false;
+    let probeTimer: ReturnType<typeof setInterval> | undefined;
 
     socket.on("message", (buf, rinfo) => {
       const raw = buf.toString();
@@ -109,8 +145,17 @@ export async function discoverTVs(timeoutMs = 8000): Promise<DiscoveredTV[]> {
 
     socket.on("error", (err) => {
       console.error("SSDP socket error:", err.message);
-      socket.close();
+      if (probeTimer) clearInterval(probeTimer);
+      if (!closed) {
+        closed = true;
+        socket.close();
+      }
       resolve([...found.values()]);
+    });
+
+    socket.on("close", () => {
+      if (probeTimer) clearInterval(probeTimer);
+      closed = true;
     });
 
     socket.bind(0, "0.0.0.0", () => {
@@ -119,21 +164,28 @@ export async function discoverTVs(timeoutMs = 8000): Promise<DiscoveredTV[]> {
       // configurations; raise it so M-SEARCH reliably stays on the local link.
       socket.setMulticastTTL(4);
 
-      for (const st of SEARCH_TARGETS) {
-        const b = Buffer.from(buildMSearch(st));
-        socket.send(b, 0, b.length, SSDP_PORT, SSDP_ADDR);
-      }
-
-      setTimeout(() => {
+      const probe = () => {
+        if (closed) return;
         for (const st of SEARCH_TARGETS) {
           const b = Buffer.from(buildMSearch(st));
-          socket.send(b, 0, b.length, SSDP_PORT, SSDP_ADDR);
+          for (const dest of destinations) {
+            socket.send(b, 0, b.length, SSDP_PORT, dest, () => {
+              // Ignore send errors for individual destinations.
+            });
+          }
         }
-      }, 2000);
+      };
+
+      probe();
+      probeTimer = setInterval(probe, PROBE_INTERVAL_MS);
     });
 
     setTimeout(async () => {
-      socket.close();
+      if (probeTimer) clearInterval(probeTimer);
+      if (!closed) {
+        closed = true;
+        socket.close();
+      }
       await Promise.allSettled(pendingNames);
       resolve([...found.values()]);
     }, timeoutMs);
