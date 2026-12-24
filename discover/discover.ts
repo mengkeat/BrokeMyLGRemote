@@ -129,9 +129,7 @@ export async function discoverTVs(timeoutMs = 8000): Promise<DiscoveredTV[]> {
 
       // Prefer the name embedded in the SSDP packet (no network round-trip),
       // then fall back to the device-description XML at the LOCATION URL.
-      const packetName = headers["dlndevicename.lge.com"]
-        ? decodeDlnaName(headers["dlndevicename.lge.com"]!)
-        : null;
+      const packetName = decodeDlnaName(headers["dlnadevicename.lge.com"] ?? "");
       const tv: DiscoveredTV = { name: packetName ?? "LG TV", ip, uuid: usn };
       found.set(ip, tv);
 
