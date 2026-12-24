@@ -48,7 +48,7 @@ It is intentionally small, self-hosted, and designed to work entirely on your lo
 - **Multiple saved TVs:** pair several TVs and reconnect to each one independently.
 - **Pairing recovery:** reuse saved client keys and recover once from a stale key when necessary.
 - **Live status:** view connection state, TV IP, current foreground app, volume, and mute status.
-- **CLI support:** discover, connect, request power-off, or send Wake-on-LAN from the terminal.
+- **CLI support:** discover, connect, request power-off, switch HDMI input, or send Wake-on-LAN from the terminal.
 
 ## 🖥️ Compatibility
 
@@ -166,6 +166,14 @@ bun run discover/cli.ts power off --ip 192.168.1.100
 ```
 
 This uses the normal connection and pairing flow: a saved key or an approval prompt on the TV. If your TV requires PIN pairing, pair in the browser first. The command waits for the TV's reply and reports that the request was accepted, not that the TV is physically off.
+
+Switch to HDMI 1 or HDMI 2 (IPv4 only; only these two IDs are accepted):
+
+```bash
+bun run discover/cli.ts input HDMI_2 --ip 192.168.1.100
+```
+
+This uses the normal connection and pairing flow. It reports that the TV accepted the switch request, not that the picture has changed.
 
 Turn on a TV with Wake-on-LAN (IPv4 only):
 
