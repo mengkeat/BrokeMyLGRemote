@@ -624,6 +624,20 @@ export class TVConnection {
     }
   }
 
+  /** Switch to an external input (e.g. HDMI_2); validates no allowed-ID list. */
+  async switchInput(inputId: string): Promise<void> {
+    if (this.status !== "ready") throw new Error("Not connected");
+    const resp = await this.sendMain({
+      type: "request",
+      uri: "ssap://tv/switchInput",
+      payload: { inputId },
+    });
+    if (resp.type === "error" || resp.returnValue === false || resp.payload?.returnValue === false) {
+      const reason = resp.error || resp.errorText || resp.payload?.errorText || resp.payload?.error;
+      throw new Error(typeof reason === "string" ? reason : "Input switch rejected by TV");
+    }
+  }
+
   async sendInput(text: string) {
     if (this.status !== "ready") throw new Error("Not connected");
     // insertText is the endpoint this firmware exposes (sendText answers

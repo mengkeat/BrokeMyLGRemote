@@ -287,3 +287,49 @@ test("turnOff does not treat socket close without a reply as success", async () 
     tv.disconnect();
   }
 }, 15000);
+
+test("switchInput rejects when not connected", async () => {
+  const { tv, fake } = setup();
+  await expect(tv.switchInput("HDMI_2")).rejects.toThrow("Not connected");
+  expect(fake.sockets).toHaveLength(0);
+});
+
+test("switchInput sends the inputId on the main socket and resolves after a successful reply", async () => {
+  const { tv, main } = await setupReadyTv();
+  try {
+    let replied = false;
+    const switching = tv.switchInput("HDMI_2").then(() => { replied = true; });
+    const request = main.lastSent();
+    expect(request).toEqual({
+      id: expect.any(String),
+      type: "request",
+      uri: "ssap://tv/switchInput",
+      payload: { inputId: "HDMI_2" },
+    });
+    await Promise.resolve();
+    expect(replied).toBe(false);
+
+    main.receive({ id: request.id, type: "response", payload: { returnValue: true } });
+    await switching;
+    expect(replied).toBe(true);
+  } finally {
+    tv.disconnect();
+  }
+});
+
+test.each([
+  [{ type: "error", error: "Input denied" }, "Input denied"],
+  [{ type: "response", returnValue: false, errorText: "Input denied" }, "Input denied"],
+  [{ type: "response", payload: { returnValue: false, errorText: "Input denied" } }, "Input denied"],
+  [{ type: "response", payload: { returnValue: false, error: "Input denied" } }, "Input denied"],
+  [{ type: "response", payload: { returnValue: false } }, "Input switch rejected by TV"],
+] as const)("switchInput rejects an explicit TV error: %j", async (response, message) => {
+  const { tv, main } = await setupReadyTv();
+  try {
+    const switching = tv.switchInput("HDMI_2");
+    main.receive({ id: main.lastSent().id, ...response });
+    await expect(switching).rejects.toThrow(message);
+  } finally {
+    tv.disconnect();
+  }
+});
