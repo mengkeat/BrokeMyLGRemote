@@ -167,19 +167,18 @@ bun run discover/cli.ts power off --ip 192.168.1.100
 
 This uses the normal connection and pairing flow: a saved key or an approval prompt on the TV. If your TV requires PIN pairing, pair in the browser first. The command waits for the TV's reply and reports that the request was accepted, not that the TV is physically off.
 
-Send a Wake-on-LAN packet to turn on a TV:
+Turn on a TV with Wake-on-LAN (IPv4 only):
 
 ```bash
-bun run discover/cli.ts power on --mac AA:BB:CC:DD:EE:FF
+bun run discover/cli.ts power on --ip 192.168.1.100
 ```
 
-Power-on does not scan, connect, or use pairing configuration. It reports that a packet was sent, not that the TV is on. No server or daemon is required for either power command.
+The CLI looks up the TV MAC address from the system ARP table (`/proc/net/arp` on Linux) for that IP, then sends a Wake-on-LAN packet. The TV must be in network standby so it answers ARP. Power-on does not scan, connect, or use pairing configuration. It reports that a packet was sent, not that the TV is on. No server or daemon is required for either power command.
 
 Wake-on-LAN prerequisites:
 
 - Keep the TV connected to power and enable network standby (**Mobile TV On**, **Turn on via Wi-Fi**, or a similar setting; names vary).
 - Run the command on the same local IPv4 broadcast network as the TV.
-- Use the MAC address of the TV's active Ethernet or Wi-Fi interface. Colon-separated, hyphen-separated, and 12 hexadecimal digit formats are accepted.
 - Support varies by TV model, firmware, and network interface. A packet cannot wake a TV that does not support network wake or has disabled its network interface in standby.
 
 Show all CLI options:
