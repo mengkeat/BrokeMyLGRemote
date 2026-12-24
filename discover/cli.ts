@@ -8,9 +8,10 @@ function usage() {
   console.log("Usage: bun run discover/cli.ts [--connect|-c] [--ip <tv-ip>]");
   console.log("       bun run discover/cli.ts power off --ip <tv-ip>");
   console.log("       bun run discover/cli.ts power on --ip <tv-ip>");
+  console.log("       bun run discover/cli.ts input HDMI_1|HDMI_2 --ip <tv-ip>");
   console.log("  --connect, -c   Connect after discovery");
   console.log("  --ip <tv-ip>    Direct connect: IPv4 address or bare hostname (no IPv6)");
-  console.log("                  power on/off: IPv4 address only");
+  console.log("                  power on/off, input: IPv4 address only");
   console.log("  --help, -h     Show help");
 }
 
@@ -26,21 +27,26 @@ if (args.includes("--help") || args.includes("-h")) {
 }
 
 let power: string | undefined;
+let inputArg: string | undefined;
 if (args[0] === "power") {
   args.shift();
   power = args.shift();
   if (power !== "on" && power !== "off") invalid("Expected power on or power off.");
+} else if (args[0] === "input") {
+  args.shift();
+  inputArg = args.shift();
+  if (inputArg !== "HDMI_1" && inputArg !== "HDMI_2") invalid("Expected input HDMI_1 or HDMI_2.");
 }
 
 let connectAfterScan = false;
 let ipArg: string | undefined;
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
-  if ((arg === "--connect" || arg === "-c") && !power && !connectAfterScan) {
+  if ((arg === "--connect" || arg === "-c") && !power && !inputArg && !connectAfterScan) {
     connectAfterScan = true;
   } else if (arg === "--ip" && ipArg === undefined) {
     ipArg = args[++i];
-    if (power) {
+    if (power || inputArg) {
       if (!ipArg || isIP(ipArg) !== 4) invalid("--ip requires one valid IPv4 address.");
     } else if (!ipArg || (isIP(ipArg) !== 4 && !(
       ipArg.length <= 253 && !/\s/.test(ipArg) && !/^[\d.]+$/.test(ipArg)
@@ -53,6 +59,7 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 if (power && !ipArg) invalid(`power ${power} requires --ip <tv-ip>.`);
+if (inputArg && !ipArg) invalid(`input ${inputArg} requires --ip <tv-ip>.`);
 
 if (power === "on" && ipArg) {
   try {
@@ -74,12 +81,16 @@ if (ipArg) {
     if (power === "off") {
       await connection.turnOff();
       console.log("Power-off request accepted; TV power state is not confirmed.");
+    } else if (inputArg) {
+      await connection.switchInput(inputArg);
+      console.log(`Switched input to ${inputArg}.`);
     } else {
       console.log("Connected successfully.");
     }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    console.error(`${power === "off" ? "Power-off" : "Connection"} failed: ${message}`);
+    const label = power === "off" ? "Power-off" : inputArg ? "Input switch" : "Connection";
+    console.error(`${label} failed: ${message}`);
     process.exitCode = 1;
   } finally {
     connection.disconnect();

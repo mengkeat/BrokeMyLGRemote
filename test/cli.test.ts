@@ -28,8 +28,9 @@ test.each(helpArgs)(
     expect(output).toContain("--connect|-c");
     expect(output).toContain("power off --ip <tv-ip>");
     expect(output).toContain("power on --ip <tv-ip>");
+    expect(output).toContain("input HDMI_1|HDMI_2 --ip <tv-ip>");
     expect(output).toContain("IPv4 address or bare hostname");
-    expect(output).toContain("power on/off: IPv4 address only");
+    expect(output).toContain("power on/off, input: IPv4 address only");
     expect(output).not.toContain("--mac");
   },
 );
@@ -56,6 +57,17 @@ const invalidArgs = [
   ["power", "on", "--ip", "192.0.2.1", "--ip", "192.0.2.2"],
   ["power", "on", "--ip", "192.0.2.1", "--connect"],
   ["power", "on", "--mac", "AA:BB:CC:DD:EE:FF"],
+  ["input"],
+  ["input", "HDMI_3"],
+  ["input", "hdmi1"],
+  ["input", "HDMI_1"],
+  ["input", "HDMI_1", "--ip"],
+  ["input", "HDMI_1", "--ip", "tv.local"],
+  ["input", "HDMI_1", "--ip", "::1"],
+  ["input", "HDMI_1", "--ip", "999.1.1.1"],
+  ["input", "HDMI_1", "--ip", "192.0.2.1", "--connect"],
+  ["input", "HDMI_1", "--ip", "192.0.2.1", "--ip", "192.0.2.2"],
+  ["input", "HDMI_1", "extra", "--ip", "192.0.2.1"],
   ["--ip"],
   ["--ip", "--connect"],
   ...["999.1.1.1", "::1", "[::1]", "-tv.local", "tv..local", "tv-.local", "tv_local",
@@ -145,6 +157,81 @@ test("CLI power on resolves MAC from IP and sends Wake-on-LAN", async () => {
       "MOCK RESOLVE 192.0.2.1\nMOCK WAKE aa:bb:cc:dd:ee:ff\n" +
       "Wake-on-LAN packet sent; TV power state is not confirmed.\n",
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+const inputPreload = `
+  import { mock } from "bun:test";
+  mock.module(${JSON.stringify(join(import.meta.dir, "../src/tv-connection.ts"))}, () => ({
+    TVConnection: class {
+      async connect(host) { console.log("MOCK CONNECT " + host); }
+      async switchInput(id) { console.log("MOCK SWITCH " + id); }
+      disconnect() { console.log("MOCK DISCONNECT"); }
+    },
+  }));
+  mock.module(${JSON.stringify(join(import.meta.dir, "../discover/discover.ts"))}, () => ({
+    discoverTVs() { throw new Error("Unexpected discovery"); },
+  }));
+  mock.module(${JSON.stringify(join(import.meta.dir, "../discover/wake-on-lan.ts"))}, () => ({
+    resolveMacFromIp() { throw new Error("Unexpected wake packet"); },
+    wakeOnLan() { throw new Error("Unexpected wake packet"); },
+  }));
+`;
+
+test("CLI input switches HDMI input", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lg-cli-"));
+  const preload = join(dir, "preload.ts");
+  try {
+    await writeFile(preload, inputPreload);
+    const result = Bun.spawnSync(
+      [process.execPath, "run", "--preload", preload, cli, "input", "HDMI_2", "--ip", "192.0.2.1"],
+      { stdout: "pipe", stderr: "pipe", timeout: 2000 },
+    );
+    expect(result.signalCode).toBeFalsy();
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr.toString()).toBe("");
+    expect(result.stdout.toString()).toBe(
+      "Connecting to 192.0.2.1...\nMOCK CONNECT 192.0.2.1\nMOCK SWITCH HDMI_2\n" +
+      "Switched input to HDMI_2.\nMOCK DISCONNECT\n",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI input reports switch errors", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "lg-cli-"));
+  const preload = join(dir, "preload.ts");
+  try {
+    await writeFile(preload, `
+      import { mock } from "bun:test";
+      mock.module(${JSON.stringify(join(import.meta.dir, "../src/tv-connection.ts"))}, () => ({
+        TVConnection: class {
+          async connect(host) { console.log("MOCK CONNECT " + host); }
+          async switchInput() { throw new Error("Input denied"); }
+          disconnect() { console.log("MOCK DISCONNECT"); }
+        },
+      }));
+      mock.module(${JSON.stringify(join(import.meta.dir, "../discover/discover.ts"))}, () => ({
+        discoverTVs() { throw new Error("Unexpected discovery"); },
+      }));
+      mock.module(${JSON.stringify(join(import.meta.dir, "../discover/wake-on-lan.ts"))}, () => ({
+        resolveMacFromIp() { throw new Error("Unexpected wake packet"); },
+        wakeOnLan() { throw new Error("Unexpected wake packet"); },
+      }));
+    `);
+    const result = Bun.spawnSync(
+      [process.execPath, "run", "--preload", preload, cli, "input", "HDMI_1", "--ip", "192.0.2.1"],
+      { stdout: "pipe", stderr: "pipe", timeout: 2000 },
+    );
+    expect(result.signalCode).toBeFalsy();
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout.toString()).toBe(
+      "Connecting to 192.0.2.1...\nMOCK CONNECT 192.0.2.1\nMOCK DISCONNECT\n",
+    );
+    expect(result.stderr.toString()).toContain("Input switch failed: Input denied");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
