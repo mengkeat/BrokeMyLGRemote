@@ -198,7 +198,7 @@ The server communicates with the TV using LG's webOS WebSocket protocol. It atte
 
 Secure LG TV endpoints commonly use self-signed certificates. The client accepts those certificates for these local-network connections so pairing can work with the TV's built-in service.
 
-The browser communicates with the Bun server through the `/control` WebSocket. TV discovery uses SSDP multicast on `239.255.255.250:1900`.
+The browser communicates with the Bun server through the `/control` WebSocket. TV discovery sends SSDP multicast probes to `239.255.255.250:1900` and repeats them every 2 seconds until timeout, with IPv4 subnet and global broadcast fallbacks for networks that block multicast.
 
 ## 🔐 Security and privacy
 
